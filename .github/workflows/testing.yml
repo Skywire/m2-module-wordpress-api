@@ -8,6 +8,8 @@ on:
 
 jobs:
   run_tests:
+    # Pull requests from forks do not have the marketplace or registry credentials.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -17,7 +19,9 @@ jobs:
       key: php-cache-v1 # can be any string, change to clear the extension cache.
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
+        with:
+          path: module
 
       - uses: getong/rabbitmq-action@v1.2
         with:
@@ -35,7 +39,7 @@ jobs:
           key: ${{ env.key }}
 
       - name: Cache PHP extensions
-        uses: actions/cache@v2
+        uses: actions/cache@v4
         with:
           path: ${{ steps.extcache.outputs.dir }}
           key: ${{ steps.extcache.outputs.key }}
@@ -51,36 +55,38 @@ jobs:
 
       - name: Get Composer Cache Directory
         id: composer-cache
-        run: echo "::set-output name=dir::$(composer config cache-files-dir)"
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
 
       - name: Composer cache
-        uses: actions/cache@v1
+        uses: actions/cache@v4
         with:
           path: ${{ steps.composer-cache.outputs.dir }}
           key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.json') }}
           restore-keys: |
             ${{ runner.os }}-composer-
 
-      - name: Configure composer
-        run: |
-          composer config -g github-protocols https # Only add this if you're testing a public repo. It  will ensure everythings cloned via HTTPS not SSH.
-          composer config -g http-basic.repo.magento.com ${{ secrets.MAGENTO_USERNAME}} ${{ secrets.MAGENTO_PASSWORD}}
-          composer config -g github-oauth.github.com ${{ secrets.GITHUB_TOKEN }}
-          composer config -g http-basic.skywire.repo.repman.io token ${{ secrets.REPMAN_KEY }}
-          composer config -g repositories.skywire.repo.repman.io composer https://skywire.repo.repman.io
-
-      - name: Download magento
+      - name: Download Magento
         id: download-magento
+        env:
+          COMPOSER_AUTH: >-
+            {"http-basic":{
+              "repo.magento.com":{"username": ${{ toJSON(secrets.MAGENTO_USERNAME) }},"password": ${{ toJSON(secrets.MAGENTO_PASSWORD) }}}
+            }}
         run: |
           composer create-project --no-install --repository-url=https://repo.magento.com/ magento/project-community-edition=2.4.5 ./magento
 
       - name: Add module under test
         id: add-module
+        working-directory: magento
+        env:
+          SATIS_URL: https://skywire-magento-ci-composer.skywire-s-account.workers.dev
         run: |
-          cd magento
-          composer require `jq -r .name ../composer.json` dev-${{ github.head_ref }} --prefer-source --no-update
-          composer require skywire/m2-actions-workflow ^2.1 --prefer-source --no-update
-          cd ../
+          module_name=$(jq -er .name ../module/composer.json)
+          path_repo=$(jq -nc --arg name "$module_name" '{"type":"path","url":"../module","options":{"symlink":false,"versions":{($name):"dev-ci"}}}')
+          registry_repo=$(jq -nc --arg url "$SATIS_URL" '{"type":"composer","url":$url,"only":["skywire/m2-actions-workflow","skywire/testframework","skywire/file-copy-plugin","skywire/composer-copy-file"]}')
+          composer config repositories.skywire-satis "$registry_repo"
+          composer config repositories.module-under-test "$path_repo"
+          composer require "$module_name:dev-ci" 'skywire/m2-actions-workflow:^2.1' --no-update
 
       - name: Install MySQL
         uses: mirromutth/mysql-action@v1.1
@@ -95,11 +101,16 @@ jobs:
           stack-version: 7.17.6
 
       - name: Install Dependencies
+        working-directory: magento
+        env:
+          COMPOSER_AUTH: >-
+            {"http-basic":{
+              "repo.magento.com":{"username": ${{ toJSON(secrets.MAGENTO_USERNAME) }},"password": ${{ toJSON(secrets.MAGENTO_PASSWORD) }}},
+              "skywire-magento-ci-composer.skywire-s-account.workers.dev":{"username":"token","password": ${{ toJSON(secrets.SATIS_READ_TOKEN) }}}
+            },"github-oauth":{"github.com": ${{ toJSON(secrets.GITHUB_TOKEN) }} }}
         run: |
-          cd magento
           composer config --no-plugins allow-plugins.skywire/file-copy-plugin true
-          composer install --no-interaction
-          cd ../
+          composer install --prefer-dist --no-interaction
 
       - name: Unit Tests
         run: |
