@@ -14,13 +14,13 @@ jobs:
             key: php-cache-v1 # can be any string, change to clear the extension cache.
             php-version: '8.1'
         steps:
-            - uses: actions/checkout@v2
+            - uses: actions/checkout@v4
 
             - name: Get Composer Cache Directory
               id: composer-cache
               run: |
-                  echo "::set-output name=dir::$(composer config cache-files-dir)"
-            - uses: actions/cache@v1
+                  echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+            - uses: actions/cache@v4
               with:
                   path: ${{ steps.composer-cache.outputs.dir }}
                   key: ${{ runner.os }}-composer-${{ hashFiles('**/composer.lock') }}
@@ -36,7 +36,7 @@ jobs:
                 key: ${{ env.key }}
 
             - name: Cache PHP extensions
-              uses: actions/cache@v2
+              uses: actions/cache@v4
               with:
                 path: ${{ steps.extcache.outputs.dir }}
                 key: ${{ steps.extcache.outputs.key }}
@@ -58,10 +58,10 @@ jobs:
             - name: Run CodeSniffer with Magneto2 standard
               run: |
                   ./skywire-coding-standard/vendor/bin/phpcs --config-set ignore_warnings_on_exit 1
-                  ./skywire-coding-standard/vendor/bin/phpcs --standard=Skywire --severity=7 --basepath=$GITHUB_WORKSPACE --report=csv --report-file=phpcs-report.csv --extensions=php,js,css,inc,xml,phtml src
+                  ./skywire-coding-standard/vendor/bin/phpcs --standard=Skywire --severity=7 --basepath="$GITHUB_WORKSPACE" --report=csv --report-file=phpcs-report.csv --extensions=php,js,css,inc,xml,phtml src
             - name: Upload report
               if: always()
-              uses: actions/upload-artifact@v1
+              uses: actions/upload-artifact@v4
               with:
                   name: phpcs-report
                   path: phpcs-report.csv
