@@ -99,10 +99,10 @@ class RouterTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->postApi     = $this->getMockBuilder(Post::class)->disableOriginalConstructor()->setMethods(['getCollection'])->getMock();
-        $this->categoryApi = $this->getMockBuilder(Category::class)->disableOriginalConstructor()->setMethods(['getCollection'])->getMock();
-        $this->pageApi     = $this->getMockBuilder(Page::class)->disableOriginalConstructor()->setMethods(['getCollection'])->getMock();
-        $requestHelper     = $this->getMockBuilder(RequestHelper::class)->setMethods(['getSlug', 'getCurrentPage'])->getMock();
+        $this->postApi     = $this->getMockBuilder(Post::class)->disableOriginalConstructor()->onlyMethods(['getCollection'])->getMock();
+        $this->categoryApi = $this->getMockBuilder(Category::class)->disableOriginalConstructor()->onlyMethods(['getCollection'])->getMock();
+        $this->pageApi     = $this->getMockBuilder(Page::class)->disableOriginalConstructor()->onlyMethods(['getCollection'])->getMock();
+        $requestHelper     = $this->getMockBuilder(RequestHelper::class)->onlyMethods(['getSlug', 'getCurrentPage'])->getMock();
         $requestHelper->method('getSlug')->willReturn('slug');
         $requestHelper->method('getCurrentPage')->willReturn('1');
 
@@ -110,7 +110,7 @@ class RouterTest extends TestCase
         $this->collectionWithData->method('getSize')->willReturn(2);
         $this->collectionWithoutData = $this->objectManager->getCollectionMock(\Skywire\WordpressApi\Model\Data\Collection::class, []);
 
-        $this->actionFactory = $this->getMockBuilder(\Magento\Framework\App\ActionFactory::class)->disableOriginalConstructor()->setMethods(['create'])->getMock();
+        $this->actionFactory = $this->getMockBuilder(\Magento\Framework\App\ActionFactory::class)->disableOriginalConstructor()->onlyMethods(['create'])->getMock();
         $this->actionFactory->method('create')->willReturn($this->objectManager->getObject(Forward::class));
 
         $this->router = $this->objectManager->getObject(Router::class, [

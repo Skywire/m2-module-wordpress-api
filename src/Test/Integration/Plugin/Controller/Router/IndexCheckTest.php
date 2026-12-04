@@ -22,7 +22,7 @@ class IndexCheckTest extends TestCase
         };
 
         $requestMock = $this->getMockBuilder(Request::class)->disableOriginalConstructor()
-            ->setMethods(['getPathInfo'])->getMock();
+            ->onlyMethods(['getPathInfo'])->getMock();
 
         $requestMock->method('getPathInfo')->willReturn('http://fakedomain.com/blog/sample-page');
 
@@ -40,7 +40,7 @@ class IndexCheckTest extends TestCase
         };
 
         $requestMock = $this->getMockBuilder(Request::class)->disableOriginalConstructor()
-            ->setMethods(['getPathInfo'])->getMock();
+            ->onlyMethods(['getPathInfo'])->getMock();
 
         $requestMock->method('getPathInfo')->willReturn('http://fakedomain.com/blog/foo');
 

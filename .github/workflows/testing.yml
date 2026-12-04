@@ -13,22 +13,54 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        php-version: ['8.1']
+        php-version: ['8.3']
     env:
       extensions: bcmath, ctype, curl, dom, gd, hash, iconv, intl, mbstring, openssl, pdo_mysql, simplexml, soap, xsl, zip, libxml
       key: php-cache-v1 # can be any string, change to clear the extension cache.
+
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_DATABASE: magento_integration_tests
+          MARIADB_USER: magento
+          MARIADB_PASSWORD: magento-test
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+
+      opensearch:
+        image: opensearchproject/opensearch:3.3.2
+        env:
+          DISABLE_INSTALL_DEMO_CONFIG: 'true'
+          DISABLE_SECURITY_PLUGIN: 'true'
+          OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+        ports:
+          - 9200/tcp
+        options: >-
+          --env discovery.type=single-node
+          --env node.store.allow_mmap=false
+          --health-cmd "curl -fsS http://localhost:9200"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+
+      rabbitmq:
+        image: rabbitmq:4.3
+        env:
+          RABBITMQ_DEFAULT_USER: magento
+          RABBITMQ_DEFAULT_PASS: magento-test
+        ports:
+          - 5672/tcp
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s --health-timeout 5s --health-retries 24
 
     steps:
       - uses: actions/checkout@v4
         with:
           path: module
-
-      - uses: getong/rabbitmq-action@v1.2
-        with:
-          rabbitmq version: '3.8.2-management-alpine'
-          host port: 5672
-          rabbitmq user: 'guest'
-          rabbitmq password: 'guest'
 
       - name: Setup PHP cache environment
         id: extcache
@@ -51,6 +83,7 @@ jobs:
           php-version: ${{ matrix.php-version }}
           extensions: ${{ env.extensions }}
           coverage: xdebug3
+          ini-values: memory_limit=2G
           tools: composer:v2
 
       - name: Get Composer Cache Directory
@@ -73,7 +106,7 @@ jobs:
               "repo.magento.com":{"username": ${{ toJSON(secrets.MAGENTO_USERNAME) }},"password": ${{ toJSON(secrets.MAGENTO_PASSWORD) }}}
             }}
         run: |
-          composer create-project --no-install --repository-url=https://repo.magento.com/ magento/project-community-edition=2.4.5 ./magento
+          composer create-project --no-install --repository-url=https://repo.magento.com/ magento/project-community-edition=2.4.8-p5 ./magento
 
       - name: Add module under test
         id: add-module
@@ -88,18 +121,6 @@ jobs:
           composer config repositories.module-under-test "$path_repo"
           composer require "$module_name:dev-ci" 'skywire/m2-actions-workflow:^2.1' --no-update
 
-      - name: Install MySQL
-        uses: mirromutth/mysql-action@v1.1
-        with:
-          mysql version: '5.7'
-          mysql database: 'magento_integration_tests'
-          mysql root password: 123123q
-
-      - name: Runs Elasticsearch
-        uses: elastic/elastic-github-actions/elasticsearch@master
-        with:
-          stack-version: 7.17.6
-
       - name: Install Dependencies
         working-directory: magento
         env:
@@ -113,21 +134,35 @@ jobs:
           composer install --prefer-dist --no-interaction
 
       - name: Unit Tests
-        run: |
-          cd magento
-          cp .github/workflows/config/unit/* dev/tests/unit/
-          cd dev/tests/unit
-          ../../../vendor/bin/phpunit -c phpunit.xml
-          cd ../
+        working-directory: magento/dev/tests/unit
+        run: ../../../vendor/bin/phpunit -c phpunit.xml.dist ../../../vendor/skywire/wordpressapi/src/Test/Unit
 
-      - name: Install canned server
-        run: sudo npm -g install canned
+      - name: Install integration test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y mariadb-client
+          mkdir -p "$RUNNER_TEMP/magento-db-bin"
+          ln -s "$(command -v mariadb)" "$RUNNER_TEMP/magento-db-bin/mysql"
+          ln -s "$(command -v mariadb-dump)" "$RUNNER_TEMP/magento-db-bin/mysqldump"
+          echo "$RUNNER_TEMP/magento-db-bin" >> "$GITHUB_PATH"
+          sudo npm -g install canned@0.3.13
 
       - name: Integration Tests
+        env:
+          MAGENTO_TEST_DB_PORT: ${{ job.services.mariadb.ports['3306'] }}
+          MAGENTO_TEST_SEARCH_PORT: ${{ job.services.opensearch.ports['9200'] }}
+          MAGENTO_TEST_AMQP_PORT: ${{ job.services.rabbitmq.ports['5672'] }}
         run: |
           cd magento
-          cp -r .github/workflows/config/integration/* dev/tests/integration/
+          cp ../module/.github/fixtures/magento/install-config-mysql.php dev/tests/integration/etc/
           nohup canned vendor/skywire/wordpressapi/src/Test/Integration/canned > /dev/null 2>&1 &
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:3000/posts > /dev/null
           cd dev/tests/integration
-          ../../../vendor/bin/phpunit -c phpunit.xml
-          cd ../
+          # These abstract base classes are loaded by the concrete tests.
+          test_files=()
+          while IFS= read -r test_file; do
+            test_files+=("$test_file")
+          done < <(find ../../../vendor/skywire/wordpressapi/src/Test/Integration -type f -name '*Test.php' \
+            ! -name 'AbstractControllerTest.php' ! -name 'AbstractApiTest.php' | sort)
+          test "${#test_files[@]}" -gt 0
+          ../../../vendor/bin/phpunit -c phpunit.xml.dist "${test_files[@]}"
