@@ -18,7 +18,7 @@ class RouterTest extends AbstractApiTest
     public function testMatch($slug, $shouldMatch)
     {
         $requestMock = $this->getMockBuilder(Request::class)->disableOriginalConstructor()
-            ->setMethods(['getPathInfo'])->getMock();
+            ->onlyMethods(['getPathInfo'])->getMock();
 
         $requestMock->method('getPathInfo')->willReturn('http://fakedomain.com/blog/' . $slug);
 
@@ -33,7 +33,7 @@ class RouterTest extends AbstractApiTest
         }
     }
 
-    public function dataProvider()
+    public static function dataProvider(): array
     {
         return [
             'invalid-slug' => ['foo', false],
